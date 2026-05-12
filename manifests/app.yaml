@@ -1,0 +1,153 @@
+# ── Namespace ──────────────────────────────────────────────────────────────
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: user-directory
+
+---
+# ── Secret — DB credentials ────────────────────────────────────────────────
+apiVersion: v1
+kind: Secret
+metadata:
+  name: db-secret
+  namespace: user-directory
+type: Opaque
+stringData:
+  DB_HOST: "10.14.247.50"
+  DB_NAME: "userdb"
+  DB_USER: "postgres"
+  DB_PASSWORD: ""
+  DB_PORT: "5432"
+
+---
+# ── PVC — Longhorn for profile picture uploads ────────────────────────────
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: uploads-pvc
+  namespace: user-directory
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: longhorn
+  resources:
+    requests:
+      storage: 5Gi
+
+---
+# ── Backend Deployment ─────────────────────────────────────────────────────
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: user-directory-backend
+  namespace: user-directory
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: user-directory-backend
+  template:
+    metadata:
+      labels:
+        app: user-directory-backend
+    spec:
+      containers:
+      - name: backend
+        image: prajapatirishi99/wiseyak:backend-latest
+        imagePullPolicy: Always
+        ports:
+        - containerPort: 8000
+        envFrom:
+        - secretRef:
+            name: db-secret
+        volumeMounts:
+        - name: uploads
+          mountPath: /app/uploads
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: 8000
+          initialDelaySeconds: 10
+          periodSeconds: 10
+        readinessProbe:
+          httpGet:
+            path: /health
+            port: 8000
+          initialDelaySeconds: 5
+          periodSeconds: 5
+      volumes:
+      - name: uploads
+        persistentVolumeClaim:
+          claimName: uploads-pvc
+
+---
+# ── Backend Service ────────────────────────────────────────────────────────
+apiVersion: v1
+kind: Service
+metadata:
+  name: user-directory-backend
+  namespace: user-directory
+spec:
+  selector:
+    app: user-directory-backend
+  ports:
+  - port: 8000
+    targetPort: 8000
+
+---
+# ── Frontend Deployment ────────────────────────────────────────────────────
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: user-directory-frontend
+  namespace: user-directory
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: user-directory-frontend
+  template:
+    metadata:
+      labels:
+        app: user-directory-frontend
+    spec:
+      containers:
+      - name: frontend
+        image: prajapatirishi99/wiseyak:frontend-latest
+        imagePullPolicy: Always
+        ports:
+        - containerPort: 80
+
+---
+# ── Frontend Service ───────────────────────────────────────────────────────
+apiVersion: v1
+kind: Service
+metadata:
+  name: user-directory-frontend
+  namespace: user-directory
+spec:
+  selector:
+    app: user-directory-frontend
+  ports:
+  - port: 80
+    targetPort: 80
+
+---
+# ── HTTPRoute ──────────────────────────────────────────────────────────────
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: user-directory-route
+  namespace: user-directory
+spec:
+  parentRefs:
+  - name: main-gateway
+    namespace: default
+    group: gateway.networking.k8s.io
+    kind: Gateway
+  hostnames:
+  - "users.example.com"
+  rules:
+  - backendRefs:
+    - name: user-directory-frontend
+      port: 80
